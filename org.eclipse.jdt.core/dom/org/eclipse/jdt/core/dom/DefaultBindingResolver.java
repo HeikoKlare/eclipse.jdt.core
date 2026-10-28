@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2024 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -17,7 +17,9 @@
  *******************************************************************************/
 package org.eclipse.jdt.core.dom;
 
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.jdt.core.WorkingCopyOwner;
@@ -59,6 +61,7 @@ class DefaultBindingResolver extends BindingResolver {
 		 * This map is used to keep the correspondence between new bindings and the
 		 * compiler bindings to their internal counterpart.
 		 * This is an identity map. We should only create one object for one binding.
+		 * Reference bindings hash by simple name only, so a hash-based map would degrade to linear lookups.
 		 */
 		Map compilerBindingsToASTBindings;
 
@@ -69,7 +72,7 @@ class DefaultBindingResolver extends BindingResolver {
 		Map compilerAnnotationBindingsToASTBindings;
 
 		BindingTables() {
-			this.compilerBindingsToASTBindings = new ConcurrentHashMap();
+			this.compilerBindingsToASTBindings = Collections.synchronizedMap(new IdentityHashMap());
 			this.compilerAnnotationBindingsToASTBindings = new ConcurrentHashMap();
 			this.bindingKeysToBindings = new ConcurrentHashMap();
 		}
