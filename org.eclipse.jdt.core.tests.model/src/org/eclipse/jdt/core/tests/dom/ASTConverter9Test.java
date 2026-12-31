@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2016, 2025 IBM Corporation and others.
+ * Copyright (c) 2016, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -13,6 +13,8 @@
  *******************************************************************************/
 package org.eclipse.jdt.core.tests.dom;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 import junit.framework.Test;
@@ -24,6 +26,7 @@ import org.eclipse.jdt.core.*;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.dom.*;
 import org.eclipse.jdt.core.dom.rewrite.ImportRewrite;
+import org.eclipse.jdt.core.tests.util.AbstractCompilerTest;
 import org.eclipse.jdt.internal.compiler.classfmt.ClassFileConstants;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
 import org.eclipse.jdt.internal.core.JrtPackageFragmentRoot;
@@ -1857,6 +1860,95 @@ public class ASTConverter9Test extends ConverterTestSetup {
 			assertTrue("implementations null", implementations != null);
 			assertTrue("Incorrect number of implementations", implementations.length == 1);
 			assertTrue("Incorrect implementation", implementations[0].getQualifiedName().equals("pack1.X11"));
+		}
+	}
+
+	// Every unresolvable reference gets its own problem binding, all with the same hash code
+	public void testManyUnresolvedQualifiedTypeReferences() {
+		int methodCount = 20_000;
+		StringBuilder contents = new StringBuilder("package p;\npublic class X {\n");
+		for (int i = 0; i < methodCount; i++) {
+			contents.append("\tvoid m").append(i).append("(missing.pkg.Value v) {}\n");
+		}
+		contents.append("}\n");
+		ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
+		parser.setEnvironment(new String[0], new String[0], null, true);
+		parser.setUnitName("X.java");
+		parser.setSource(contents.toString().toCharArray());
+		parser.setResolveBindings(true);
+		parser.setBindingsRecovery(true);
+		CompilationUnit unit = (CompilationUnit) parser.createAST(null);
+		List<SimpleName> typeNames = new ArrayList<>();
+		unit.accept(new ASTVisitor() {
+			@Override
+			public boolean visit(SimpleName node) {
+				if ("Value".equals(node.getIdentifier())) {
+					typeNames.add(node);
+				}
+				return true;
+			}
+		});
+		assertEquals("Number of type references", methodCount, typeNames.size());
+
+		long start = System.nanoTime();
+		for (SimpleName typeName : typeNames) {
+			ITypeBinding binding = (ITypeBinding) typeName.resolveBinding();
+			assertNotNull("Binding for " + typeName.getParent(), binding);
+			assertTrue("Recovered binding for " + typeName.getParent(), binding.isRecovered());
+			assertSame("Binding is cached for " + typeName.getParent(), binding, typeName.resolveBinding());
+		}
+		long durationMillis = (System.nanoTime() - start) / 1_000_000;
+		if (AbstractCompilerTest.PERFORMANCE_ASSERTS) {
+			assertTrue("Resolving " + methodCount + " type references took " + durationMillis + " ms", durationMillis < 2_000);
+		}
+	}
+
+	// Every lookup of a split package without own types creates a new problem binding, all with the same hash code
+	public void testManySplitPackageQualifiers() throws CoreException {
+		if (!isJRE9) return;
+		int methodCount = 10_000;
+		int passes = 3;
+		try {
+			createJava9Project("P");
+			StringBuilder contents = new StringBuilder("package p;\npublic class X {\n");
+			for (int i = 0; i < methodCount; i++) {
+				contents.append("\tvoid m").append(i).append("(javax.security.auth.Subject s) {}\n");
+			}
+			contents.append("}\n");
+			createFolder("/P/src/p");
+			createFile("/P/src/p/X.java", contents.toString());
+			ASTParser parser = ASTParser.newParser(AST.getJLSLatest());
+			parser.setSource(getCompilationUnit("/P/src/p/X.java"));
+			parser.setResolveBindings(true);
+			parser.setBindingsRecovery(true);
+			CompilationUnit unit = (CompilationUnit) parser.createAST(null);
+			assertEquals("Errors", 0, Arrays.stream(unit.getProblems()).filter(IProblem::isError).count());
+			List<QualifiedName> qualifiers = new ArrayList<>();
+			unit.accept(new ASTVisitor() {
+				@Override
+				public boolean visit(QualifiedName node) {
+					if ("javax.security".equals(node.getFullyQualifiedName())) {
+						qualifiers.add(node);
+					}
+					return true;
+				}
+			});
+			assertEquals("Number of qualifiers", methodCount, qualifiers.size());
+
+			assertNotSame("Every lookup should create a new problem binding",
+					qualifiers.get(0).resolveBinding(), qualifiers.get(0).resolveBinding());
+			long start = System.nanoTime();
+			for (int pass = 0; pass < passes; pass++) {
+				for (QualifiedName qualifier : qualifiers) {
+					qualifier.resolveBinding();
+				}
+			}
+			long durationMillis = (System.nanoTime() - start) / 1_000_000;
+			if (AbstractCompilerTest.PERFORMANCE_ASSERTS) {
+				assertTrue("Resolving " + methodCount + " qualifiers " + passes + " times took " + durationMillis + " ms", durationMillis < 2_000);
+			}
+		} finally {
+			deleteProject("P");
 		}
 	}
 
