@@ -1935,7 +1935,7 @@ public class ASTConverter9Test extends ConverterTestSetup {
 			});
 			assertEquals("Number of qualifiers", methodCount, qualifiers.size());
 
-			assertNotSame("Every lookup should create a new problem binding",
+			assertNotSame("Precondition of this test: every lookup creates a new problem binding",
 					qualifiers.get(0).resolveBinding(), qualifiers.get(0).resolveBinding());
 			long start = System.nanoTime();
 			for (int pass = 0; pass < passes; pass++) {
